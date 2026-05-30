@@ -1,0 +1,90 @@
+version: '3.8'
+
+services:
+  # ==========================================
+  # 1. DATABASE & DATA LAKE (LƯU TRỮ)
+  # ==========================================
+  postgres_db:
+    image: postgres:15
+    container_name: ewallet_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: adminpassword
+    ports:
+      - "5433:5432" 
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  minio:
+    image: minio/minio
+    container_name: ewallet_minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: adminpassword
+    ports:
+      - "9005:9000" # Cổng API của MinIO (Dùng cho boto3)
+      - "9006:9001" # Cổng Web UI của MinIO (Dùng cho trình duyệt)
+    volumes:
+      - minio_data:/data
+
+  # ==========================================
+  # 2. APACHE AIRFLOW (ĐIỀU PHỐI)
+  # ==========================================
+  airflow-init:
+    image: apache/airflow:2.8.1
+    container_name: ewallet_airflow_init
+    depends_on:
+      - postgres_db
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://admin:adminpassword@postgres_db:5432/airflow_db
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+    command: >
+      bash -c "airflow db migrate && 
+      airflow users create --username admin --firstname Admin --lastname User --role Admin --email admin@example.com --password admin"
+
+  airflow-webserver:
+    image: apache/airflow:2.8.1
+    container_name: ewallet_airflow_webserver
+    depends_on:
+      - postgres_db
+    restart: always
+    ports:
+      - "8081:8080" # Cổng Web UI của Airflow
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://admin:adminpassword@postgres_db:5432/airflow_db
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      # Cài đặt tự động các thư viện Python cần thiết cho dự án
+      - _PIP_ADDITIONAL_REQUIREMENTS=beautifulsoup4 pandas requests lxml apache-airflow-providers-postgres boto3
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+    command: webserver
+
+  airflow-scheduler:
+    image: apache/airflow:2.8.1
+    container_name: ewallet_airflow_scheduler
+    depends_on:
+      - postgres_db
+    restart: always
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://admin:adminpassword@postgres_db:5432/airflow_db
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      # Đảm bảo Scheduler cũng có các thư viện giống hệt Webserver
+      - _PIP_ADDITIONAL_REQUIREMENTS=beautifulsoup4 pandas requests lxml apache-airflow-providers-postgres boto3
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+    command: scheduler
+
+# ==========================================
+# 3. ĐỊNH NGHĨA VOLUMES (LƯU DỮ LIỆU VĨNH VIỄN)
+# ==========================================
+volumes:
+  pgdata:
+  minio_data:
